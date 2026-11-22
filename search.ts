@@ -65,20 +65,20 @@ async function documents(root: string): Promise<Chunk[]> {
 }
 
 async function embed(input: string[], key: string | undefined, signal?: AbortSignal): Promise<number[][]> {
-  if (!key) throw new Error("GUARD_OPENAI_API_KEY が設定されていません。");
+  if (!key) throw new Error("GUARD_OPENAI_API_KEY is not set.");
   const response = await fetch("https://api.openai.com/v1/embeddings", {
     method: "POST", redirect: "error", signal,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model, input, encoding_format: "float" }),
   });
-  if (!response.ok) throw new Error(`OpenAI Embeddings API が HTTP ${response.status} を返しました。キーの権限、利用枠、通信設定を確認してください。`);
+  if (!response.ok) throw new Error(`The OpenAI Embeddings API returned HTTP ${response.status}. Check the key permissions, quota, and network settings.`);
   const body = await response.json() as { data?: { index: number; embedding: unknown }[] };
-  if (!Array.isArray(body.data) || body.data.length !== input.length) throw new Error("Embedding API の応答が不正です。");
+  if (!Array.isArray(body.data) || body.data.length !== input.length) throw new Error("Invalid response from the embeddings API.");
   const vectors: number[][] = Array(input.length);
   for (const item of body.data) {
     if (!Number.isInteger(item.index) || item.index < 0 || item.index >= input.length || vectors[item.index] ||
         !Array.isArray(item.embedding) || item.embedding.length !== 3072 ||
-        !item.embedding.every((n: unknown) => typeof n === "number" && Number.isFinite(n))) throw new Error("Embedding API のベクトルが不正です。");
+        !item.embedding.every((n: unknown) => typeof n === "number" && Number.isFinite(n))) throw new Error("Invalid vector in the embeddings API response.");
     vectors[item.index] = item.embedding as number[];
   }
   return vectors;
@@ -126,7 +126,7 @@ export function createNoteSearch() {
   let previous: { path: string; revision: string; cache: Cache } | undefined;
   return async (cwd: string, query: string, key: string | undefined, signal?: AbortSignal): Promise<Result[]> => {
     const q = query.trim();
-    if (!q || Array.from(q).length > chunkSize) throw new Error("検索文は 1〜1200 文字で指定してください。");
+    if (!q || Array.from(q).length > chunkSize) throw new Error("Enter a search query between 1 and 1200 characters.");
     signal?.throwIfAborted();
     const project = noteProject(cwd);
     const root = resolve(project, notesDirectory);
@@ -135,7 +135,7 @@ export function createNoteSearch() {
         if (error.code !== "ENOENT") throw error;
         return undefined;
       });
-      if (info?.isSymbolicLink()) throw new Error(`検索ディレクトリのリンクは利用できません: ${dir}`);
+      if (info?.isSymbolicLink()) throw new Error(`Search directories cannot be symbolic links: ${dir}`);
     }
     const chunks = await documents(root);
     const unique = new Map(chunks.map(chunk => [chunk.hash, chunk.text]));

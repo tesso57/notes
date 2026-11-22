@@ -71,9 +71,9 @@ test("Factory の保存先はセッション別で、個別に設定できる", 
       learnings: resolve(cwd, ".pi/_notes/abc/factory/learnings.md"),
     });
     writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ plan: ".pi/_notes/{sessionId}/note.md" }));
-    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /重複/);
+    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /overlap/);
     writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ plan: "same.md", review: "same.md" }));
-    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /重複/);
+    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /overlap/);
     for (const invalid of [null, [], { plan: null }, { plan: "" }, { typo: "x" }]) {
       writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify(invalid));
       assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")));
@@ -95,9 +95,9 @@ test("Factory 設定時は通常ノートと分類別の記録を同じ実行で
     for (const name of ["plan", "review", "learnings"]) {
       assert.ok(mock.messages[1].content.includes(resolve(cwd, `.pi/_notes/test-session/factory/${name}.md`)));
     }
-    assert.ok(mock.messages[1].content.includes("既存ファイル"));
-    assert.ok(mock.messages[1].content.includes("子エージェント"));
-    assert.ok(mock.messages[1].content.includes("末尾に追記"));
+    assert.ok(mock.messages[1].content.includes("Read any existing file in full"));
+    assert.ok(mock.messages[1].content.includes("child agents"));
+    assert.ok(mock.messages[1].content.includes("Append only new information"));
     assert.deepEqual(mock.events.map(event => (event.data as { path: string }).path), [
       resolve(cwd, ".pi/_notes/test-session"),
       resolve(cwd, ".pi/_notes/test-session"),
@@ -140,7 +140,7 @@ test("任意の追加ファイルは /note 実行時だけ記録を依頼する"
     assert.ok(mock.messages[1].content.includes(resolve(cwd, "_notes/test-session/decisions.md")));
     assert.ok(mock.messages[1].content.includes(resolve(cwd, "../shared/test-session/handoff.md")));
     assert.ok(mock.messages[1].content.includes("判断と理由"));
-    assert.ok(mock.messages[1].content.includes("末尾に追記"));
+    assert.ok(mock.messages[1].content.includes("Append only new information"));
     assert.ok(mock.events.some(event => (event.data as { path: string }).path === resolve(cwd, "../shared/test-session")));
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -155,7 +155,7 @@ test("追加ファイルが通常ノートや Factory と衝突したら保存�
       const mock = setup(cwd);
       await mock.run();
       assert.equal(mock.messages.length, 0);
-      assert.match(mock.notifications[0], /重複/);
+      assert.match(mock.notifications[0], /overlap/);
     }
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -188,7 +188,7 @@ test("シンボリックリンク経由で同じ保存先を指定したら記�
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
-    assert.match(mock.notifications[0], /重複/);
+    assert.match(mock.notifications[0], /overlap/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -202,7 +202,7 @@ test("リンク先が未作成のシンボリックリンク経由の重複を�
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
-    assert.match(mock.notifications[0], /重複/);
+    assert.match(mock.notifications[0], /overlap/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -217,7 +217,7 @@ test("ハードリンクによる既存ノートの重複を拒否する", async
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
-    assert.match(mock.notifications[0], /重複/);
+    assert.match(mock.notifications[0], /overlap/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -248,11 +248,11 @@ test("手動保存は作業ディレクトリの保存先と session ID を使�
   assert.equal(mock.messages.length, 1);
   assert.ok(mock.messages[0].content.includes(JSON.stringify(resolve(root, ".pi/_notes/test-session/note.md"))));
   assert.ok(mock.messages[0].content.includes('"sessionFile":null'));
-  assert.ok(mock.messages[0].content.includes("別ファイルには分割しない"));
-  assert.ok(mock.messages[0].content.includes("ノートを更新しました。"));
-  assert.ok(mock.messages[0].content.includes("アシスタントの提案を区別"));
-  assert.ok(mock.messages[0].content.includes("末尾に追記"));
-  assert.ok(mock.messages[0].content.includes("新しい情報がない場合"));
+  assert.ok(mock.messages[0].content.includes("one regular note per session"));
+  assert.ok(mock.messages[0].content.includes("Notes updated."));
+  assert.ok(mock.messages[0].content.includes("assistant's proposals"));
+  assert.ok(mock.messages[0].content.includes("Append only new information"));
+  assert.ok(mock.messages[0].content.includes("If there is nothing new"));
 });
 
 test("通常の実行が settled になった直後に記録を依頼する", async () => {

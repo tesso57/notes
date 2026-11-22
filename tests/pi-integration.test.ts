@@ -29,7 +29,7 @@ test("Pi の応答完了後、追加の記録ターンでノートを保存す�
   const fake = createFakeModel([
     { content: [{ type: "text", text: "回答" }] },
     { content: [{ type: "toolCall", id: "write-note", name: "write", arguments: { path, content: "自動記録" } }] },
-    { content: [{ type: "text", text: "ノートを更新しました。" }] },
+    { content: [{ type: "text", text: "Notes updated." }] },
   ]);
   try {
     const session = await makeSession(dir, fake, sessions);
@@ -58,7 +58,7 @@ test("/note で既存ノートを読み、Factory と追加ノートを保存で
         type: "toolCall" as const, id: "write-factory-" + i, name: "write", arguments: { path, content: "Factory 記録" },
       })),
     ] },
-    { content: [{ type: "text", text: "ノートを更新しました。" }] },
+    { content: [{ type: "text", text: "Notes updated." }] },
   ]);
   try {
     await mkdir(join(dir, ".pi"));

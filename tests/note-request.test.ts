@@ -89,7 +89,7 @@ test("自動依頼が後から来たら、古い Factory の両方の手順を�
   await automatic;
   assert.equal(pi.messages.length, 1);
   assert.match(String(pi.messages[0].message.content), /新しい通常手順/);
-  assert.doesNotMatch(String(pi.messages[0].message.content), /古い|Factory 保存先/);
+  assert.doesNotMatch(String(pi.messages[0].message.content), /古い|Factory destinations/);
   assert.deepEqual(pi.notifications, []);
 });
 
@@ -102,7 +102,7 @@ test("現在の Factory 手順が失敗したらもう一方をキャンセル�
   await failed;
   assert.equal(procedure.signal?.aborted, true);
   procedure.fail(new Error("late second failure"));
-  assert.deepEqual(pi.notifications, [{ type: "error", message: "ノート作成を開始できませんでした: synthetic EIO" }]);
+  assert.deepEqual(pi.notifications, [{ type: "error", message: "Could not start saving notes: synthetic EIO" }]);
   assert.deepEqual(pi.messages, []);
   assert.deepEqual(pi.emittedEvents, []);
 });

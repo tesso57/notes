@@ -38,7 +38,7 @@ function comparablePath(path: string): string {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       try {
         if (lstatSync(current).isSymbolicLink()) {
-          if (visited.has(current) || visited.size >= 40) throw new Error("保存先のシンボリックリンクが循環しています。");
+          if (visited.has(current) || visited.size >= 40) throw new Error("Symbolic link loop in the note destination.");
           visited.add(current);
           current = resolve(dirname(current), readlinkSync(current));
           continue;
@@ -63,29 +63,29 @@ function claimPath(seen: Set<string>, path: string): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (keys.some(key => seen.has(key))) throw new Error("ノートの保存先が重複しています。");
+  if (keys.some(key => seen.has(key))) throw new Error("Note destinations overlap.");
   for (const key of keys) seen.add(key);
 }
 
 export function factoryPaths(cwd: string, sessionId: string, note: string): FactoryPaths | undefined {
-  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error("保存先に使えない session ID です。");
+  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error("Invalid session ID for the note destination.");
   cwd = noteProject(cwd);
   const notesConfig = readOptionalJson(resolve(cwd, ".pi/notes.json"));
-  if (notesConfig !== undefined && (!notesConfig || typeof notesConfig !== "object" || Array.isArray(notesConfig))) throw new Error("ノート設定は JSON オブジェクトにしてください。");
+  if (notesConfig !== undefined && (!notesConfig || typeof notesConfig !== "object" || Array.isArray(notesConfig))) throw new Error("The note configuration must be a JSON object.");
   const config = notesConfig && Object.hasOwn(notesConfig, "factory")
     ? (notesConfig as Record<string, unknown>).factory
     : readOptionalJson(resolve(cwd, ".pi/notes-factory.json"));
   if (config === undefined) return undefined;
-  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("Factory 設定は JSON オブジェクトにしてください。");
+  if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("The Factory configuration must be a JSON object.");
   const settings = config as Record<string, unknown>;
   const names = ["plan", "review", "learnings"] as const;
   for (const key of Object.keys(settings)) {
-    if (!names.includes(key as typeof names[number])) throw new Error(`不明な Factory 設定: ${key}`);
+    if (!names.includes(key as typeof names[number])) throw new Error(`Unknown Factory setting: ${key}`);
   }
   const paths = {} as FactoryPaths;
   for (const name of names) {
     const template = name in settings ? settings[name] : `${notesDirectory}/{sessionId}/factory/${name}.md`;
-    if (typeof template !== "string" || !template.trim()) throw new Error(`${name} に空でないパスを指定してください。`);
+    if (typeof template !== "string" || !template.trim()) throw new Error(`Specify a nonempty path for ${name}.`);
     paths[name] = expandPath(cwd, template, sessionId);
   }
   const seen = new Set<string>();
@@ -101,18 +101,18 @@ function extraDocuments(cwd: string, sessionId: string, occupied: string[]): Ext
   if (!config || typeof config !== "object" || Array.isArray(config) ||
       Object.keys(config).some(key => key !== "documents") ||
       !Array.isArray((config as { documents?: unknown }).documents)) {
-    throw new Error("追加ノート設定には documents 配列を指定してください。");
+    throw new Error("The additional notes configuration requires a documents array.");
   }
   const seen = new Set<string>();
   for (const path of occupied) claimPath(seen, path);
   return (config as { documents: unknown[] }).documents.map((value) => {
     if (!value || typeof value !== "object" || Array.isArray(value) ||
         Object.keys(value).some(key => key !== "path" && key !== "description")) {
-      throw new Error("追加ノートには path と description を指定してください。");
+      throw new Error("Each additional note requires a path and a description.");
     }
     const { path, description } = value as Record<string, unknown>;
     if (typeof path !== "string" || !path.trim() || typeof description !== "string" || !description.trim()) {
-      throw new Error("追加ノートの path と description は空でない文字列にしてください。");
+      throw new Error("Each additional note's path and description must be nonempty strings.");
     }
     const resolved = expandPath(cwd, path, sessionId);
     claimPath(seen, resolved);
@@ -122,15 +122,15 @@ function extraDocuments(cwd: string, sessionId: string, occupied: string[]): Ext
 
 export function notePath(cwd: string, sessionId: string, env = process.env.PI_NOTES_PATH): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
-    throw new Error("保存先に使えない session ID です。");
+    throw new Error("Invalid session ID for the note destination.");
   }
   cwd = noteProject(cwd);
   let template = env;
   if (!template) {
     try {
       const config = JSON.parse(readFileSync(resolve(cwd, ".pi", "notes.json"), "utf8"));
-      if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("ノート設定は JSON オブジェクトにしてください。");
-      if (config.path !== undefined && (typeof config.path !== "string" || !config.path.trim())) throw new Error("path に空でない文字列を指定してください。");
+      if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("The note configuration must be a JSON object.");
+      if (config.path !== undefined && (typeof config.path !== "string" || !config.path.trim())) throw new Error("The path must be a nonempty string.");
       template = config.path;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -151,9 +151,9 @@ export default function noteExtension(pi: ExtensionAPI) {
     async execute(_id, { query }, signal, _update, ctx) {
       try {
         const results = await search(ctx.cwd, query, process.env.GUARD_OPENAI_API_KEY, signal);
-        return { content: [{ type: "text", text: results.length ? JSON.stringify(results, null, 2) : "検索対象のノートがありません。" }], details: { count: results.length } };
+        return { content: [{ type: "text", text: results.length ? JSON.stringify(results, null, 2) : "No notes to search." }], details: { count: results.length } };
       } catch (error) {
-        return { content: [{ type: "text", text: `ノート検索に失敗しました: ${error instanceof Error ? error.message : String(error)}` }], details: {}, isError: true };
+        return { content: [{ type: "text", text: `Note search failed: ${error instanceof Error ? error.message : String(error)}` }], details: {}, isError: true };
       }
     },
   });
@@ -179,7 +179,7 @@ export default function noteExtension(pi: ExtensionAPI) {
         const message = result.content
           .filter((item) => item.type === "text")
           .map((item) => item.text)
-          .join("\n") || "ノート作成中のツール実行に失敗しました。";
+          .join("\n") || "A tool failed while saving notes.";
         return { render: (width: number) => message.split("\n").map((line) => line.slice(0, width)), invalidate: () => {} };
       },
     };
@@ -192,7 +192,7 @@ export default function noteExtension(pi: ExtensionAPI) {
     const canProceed = () => {
       if (!isCurrent()) return false;
       if (ctx.isIdle() && !ctx.hasPendingMessages()) return true;
-      if (manual) ctx.ui.notify("待機中の処理が終わってから /note を実行してください。", "warning");
+      if (manual) ctx.ui.notify("Wait for pending work to finish before running /note.", "warning");
       return false;
     };
     const controller = new AbortController();
@@ -222,21 +222,21 @@ export default function noteExtension(pi: ExtensionAPI) {
         customType: noteMessageType,
         display: false,
         content: [
-          "ここまでの会話を、次の手順に従ってノートとして実際に保存してください。",
-          "保存後の報告は、成功なら『ノートを更新しました。』の一文だけにしてください。失敗時は理由を短く報告してください。",
-          `保存先ファイル（絶対パス）: ${JSON.stringify(path)}`,
-          `記録元メタデータ: ${JSON.stringify(source)}`,
+          "Save the conversation so far to the designated note file using the procedure below.",
+          "After a successful save, reply only with 'Notes updated.' If saving fails, briefly explain why.",
+          `Destination file (absolute path): ${JSON.stringify(path)}`,
+          `Source metadata: ${JSON.stringify(source)}`,
           "",
           procedure,
-          ...(factory ? ["", `Factory 保存先（絶対パス）: ${JSON.stringify(factory)}`, factoryProcedure] : []),
-          ...(extras.length ? ["", `追加ノート（絶対パスと記録内容）: ${JSON.stringify(extras)}`,
-            "通常ノートに加え、各追加ノートは指定された記録内容に該当する情報がある場合だけ更新してください。既存ファイルは全文を読み、既存の文脈と出典を保持してください。指定されたファイル以外は変更せず、記録元メタデータを残してください。複数ファイルの保存に失敗した場合は結果を正確に報告してください。"] : []),
+          ...(factory ? ["", `Factory destinations (absolute paths): ${JSON.stringify(factory)}`, factoryProcedure] : []),
+          ...(extras.length ? ["", `Additional notes (absolute paths and topics): ${JSON.stringify(extras)}`,
+            "Alongside the session note, update each additional note only when the conversation contains relevant information. Read each existing file in full and preserve its context and sources. Modify only the designated files and include the source metadata. If only some files are saved, report which succeeded and which failed."] : []),
         ].join("\n"),
       }, { triggerTurn: true });
     } catch (error) {
       controller.abort();
       if (isCurrent()) {
-        ctx.ui.notify(`ノート作成を開始できませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
+        ctx.ui.notify(`Could not start saving notes: ${error instanceof Error ? error.message : String(error)}`, "error");
       }
     } finally {
       if (activeRead === controller) activeRead = undefined;
@@ -250,7 +250,7 @@ export default function noteExtension(pi: ExtensionAPI) {
       const path = notePath(ctx.cwd, ctx.sessionManager.getSessionId());
       pi.events.emit("guard:trust-dir", { path: dirname(path), by: "note" });
     } catch (error) {
-      ctx.ui.notify(`ノートの保存先を読み込めませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
+      ctx.ui.notify(`Could not load the note destination: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   });
   pi.on("session_shutdown", () => {
@@ -274,14 +274,14 @@ export default function noteExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("note", {
-    description: "現在のセッションの会話を今すぐノートに記録する",
+    description: "Save the current conversation to the session note",
     handler: async (args, ctx) => {
       if (args.trim()) {
-        ctx.ui.notify("使い方: /note（保存先は session ID で固定です）", "warning");
+        ctx.ui.notify("Usage: /note (the session ID determines the destination)", "warning");
         return;
       }
       if (!ctx.isIdle()) {
-        ctx.ui.notify("処理が落ち着いてから /note を実行してください。", "warning");
+        ctx.ui.notify("Wait for the current operation to finish before running /note.", "warning");
         return;
       }
       await requestNote(ctx, true);
