@@ -14,7 +14,7 @@ pi install -l /path/to/notes
 
 ## Search existing notes
 
-Start Pi with the same `GUARD_OPENAI_API_KEY` environment variable used by guard. Ask, for example, “Find the authentication decision in previous notes.” The `search_notes` tool searches Markdown under the project's `.pi/_notes` and returns up to five excerpts with filenames and line numbers. Factory and additional notes are included when stored under this directory. Configuring another destination, including the old `_notes/` path, does not expand the search. The tool skips symbolic links.
+Start Pi with the same `GUARD_OPENAI_API_KEY` environment variable used by guard. Ask, for example, “Find the authentication decision in previous notes.” The `search_notes` tool searches Markdown under the project's `.pi/_notes` and returns up to five excerpts with filenames and line numbers. Factory and additional notes are included when stored under this directory. The tool skips symbolic links.
 
 Search sends note text and your query to OpenAI's `text-embedding-3-large` and incurs API charges. Check what is in the notes before searching because any secrets in the text are sent too. The tool splits notes at Markdown ATX headings (`#`) and breaks long sections into chunks of up to 1,200 characters, preferring whole lines. It ranks chunks by cosine similarity to the query. Relevance can vary.
 
@@ -24,7 +24,7 @@ The cache stores hashes and vectors instead of the original text, but these can 
 
 ## Configure the destination
 
-Starting at the launch directory, the extension uses the nearest ancestor containing a note configuration or `.git` as the project root. If neither is found, it uses the parent of the nearest `.pi` directory, then the launch directory as a final fallback. The search excludes global settings in the home directory. Existing `_notes` files stay in place. Specify the old path explicitly to continue appending there.
+Starting at the launch directory, the extension uses the nearest ancestor containing `.pi/notes.json` or `.git` as the project root. Otherwise, it uses the directory containing the nearest `.pi` directory, then the launch directory as a fallback. The search excludes global settings in the home directory.
 
 Set a path including the filename in the project's `.pi/notes.json`.
 
@@ -44,13 +44,13 @@ PI_NOTES_PATH="/path/to/notes/{sessionId}.md" pi
 
 ## Additional notes
 
-Specify filenames and the topics to record in the project's `.pi/notes-extra.json`.
+Specify filenames and topics in the `additionalNotes` array in the project's `.pi/notes.json`.
 
 ```json
 {
-  "documents": [
-    { "path": "_notes/{sessionId}/decisions.md", "description": "Decisions and their rationale" },
-    { "path": "_notes/{sessionId}/handoff.md", "description": "Handoff notes for the next person" }
+  "additionalNotes": [
+    { "path": "additional-notes/{sessionId}/decisions.md", "description": "Decisions and their rationale" },
+    { "path": "additional-notes/{sessionId}/handoff.md", "description": "Handoff notes for the next person" }
   ]
 }
 ```
@@ -59,7 +59,7 @@ Only `/note` asks the model to create or update additional notes, and only when 
 
 ## Software Factory records
 
-Add `"factory": {}` to the project's `.pi/notes.json` to keep separate plan, review, and learnings records. Alongside `note.md`, the model is asked to update only categories with relevant content at the following paths. The older `.pi/notes-factory.json` is still supported. Where both specify Factory settings, `notes.json` takes precedence.
+Add `"factory": {}` to the project's `.pi/notes.json` to keep separate plan, review, and learnings records. Alongside `note.md`, the model is asked to update only categories with relevant content at the following paths.
 
 ```text
 .pi/_notes/<session_id>/factory/plan.md
@@ -71,9 +71,11 @@ Set a destination for each category independently. Unspecified categories use th
 
 ```json
 {
-  "plan": "../shared-notes/{sessionId}/plan.md",
-  "review": "../shared-notes/{sessionId}/review.md",
-  "learnings": "../shared-notes/{sessionId}/learnings.md"
+  "factory": {
+    "plan": "../shared-notes/{sessionId}/plan.md",
+    "review": "../shared-notes/{sessionId}/review.md",
+    "learnings": "../shared-notes/{sessionId}/learnings.md"
+  }
 }
 ```
 
@@ -87,7 +89,7 @@ In a parent/child handoff, include relevant absolute paths, the revision, and op
 
 - The model is asked to append new information with a timestamp and source, preserving earlier entries. When there is nothing new, the timestamp stays unchanged. A clearly delimited summary at the top may be updated to reflect the current state. Existing body text is preserved.
 - Automatic recording runs after a completed response. Interrupted runs and the note-writing turn itself do not trigger it.
-- The model uses ordinary file tools and the instructions in [procedure.md](procedure.md). Notes are summaries. Their contents and successful persistence depend on the model and tools. Failed saves are not retried automatically.
+- The model uses ordinary file tools and the instructions in [procedure.md](notes/recording/procedure.md). Notes are summaries. Their contents and successful persistence depend on the model and tools. Failed saves are not retried automatically.
 - Recording adds a model run, with associated time and cost. Successful tool calls during recording are hidden from the current display but remain in history and can reappear after resuming a session.
 - The procedure instructs the model to omit credentials and unnecessary personal information. Notes can still contain sensitive conversation content, session paths, or working directories. Restrict access and review notes before sharing or committing them.
 - At session start, a `guard:trust-dir` event reports the session note's parent directory. Each save request reports the parent directories of its destinations. The guard implementation and configuration determine the resulting permissions.
@@ -96,9 +98,7 @@ In a parent/child handoff, include relevant absolute paths, the revision, and op
 
 ```sh
 npm ci
-npm run typecheck
-npm test
-npm run check:package
+npm run check
 ```
 
-Development uses Node.js 26 from `.nvmrc`. CI also covers the minimum supported 22.19.0 release and the 24 and 26 series. Tests exercise commands, events, destination resolution, and save requests and file tools in a Pi session with a fake model. They do not evaluate live model note quality or integration with guard.
+Development uses Node.js 26 from `.nvmrc`. CI also covers the minimum supported 22.19.0 release and the 24 and 26 series. `npm test` runs the tests alongside the extension under `notes/` and the tests under `integration/`. `npm run test:e2e` checks note writing in a Pi session with a fake model. The suite does not evaluate live model note quality or integration with guard.

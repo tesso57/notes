@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import noteExtension from "../index.ts";
-import { createMockPi } from "./helpers/mock-pi.ts";
+import { createMockPi } from "../lib/pi/mock-pi.fixture.ts";
 
 function setup(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "pi-notes-request-"));
@@ -155,14 +155,11 @@ test("未処理メッセージがある依頼は読み込み前と送信直前�
 
 test("/note は同じセッションでも毎回設定を読み直す", async (t) => {
   const pi = setup(t);
-  const extras = join(pi.cwd, ".pi", "notes-extra.json");
   const writeConfig = (folder: string) => {
     writeFileSync(pi.config, JSON.stringify({
       path: folder + "/{sessionId}/note.md",
       factory: { plan: folder + "/{sessionId}/plan.md" },
-    }));
-    writeFileSync(extras, JSON.stringify({
-      documents: [{ path: folder + "/{sessionId}/extra.md", description: folder }],
+      additionalNotes: [{ path: folder + "/{sessionId}/extra.md", description: folder }],
     }));
   };
 

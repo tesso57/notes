@@ -6,7 +6,7 @@ VARIABLES epoch, stopped, noteRun, idle, queued, reading, sent, errors
 
 vars == <<epoch, stopped, noteRun, idle, queued, reading, sent, errors>>
 
-\* index.ts: requestNote advances the epoch and checks the queue before
+\* notes/recording/index.ts: requestNote advances the epoch and checks the queue before
 \* preparing a request. reading holds unresolved attempts, including older
 \* attempts whose cancellation has not settled. Path validation and either
 \* procedure failure share ReadFailed. Parallel reads are one batch here.

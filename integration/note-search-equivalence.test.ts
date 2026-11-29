@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { createNoteSearch } from "../search.ts";
+import { createNoteSearch } from "../notes/search/service.ts";
 
 test("編集・削除後のキャッシュ再利用は再計算と同じ上位候補を返す", async t => {
   const root = await mkdtemp(join(tmpdir(), "notes-search-equivalence-"));

@@ -3,10 +3,16 @@ import { resolve } from "node:path";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { createMockPi } from "./tests/helpers/mock-pi.ts";
-import noteExtension, { notePath, factoryPaths } from "./index.ts";
+import noteExtension from "../index.ts";
+import { createMockPi } from "../lib/pi/mock-pi.fixture.ts";
+import { resolveNoteDestinations } from "./adapter.ts";
 
 const root = "/tmp/another-repository";
+
+function sessionNotePath(cwd: string, sessionId: string, env?: string): string {
+  const [destination] = resolveNoteDestinations(cwd, { sessionId, noteKinds: ["session"] }, env);
+  return destination.path;
+}
 
 function setup(cwd = root) {
   const mock = createMockPi();
@@ -40,43 +46,45 @@ test("セッション開始時に guard へノートのディレクトリを通�
   assert.deepEqual(mock.events, [{ name: "guard:trust-dir", data: { path: resolve(root, ".pi/_notes/test-session"), by: "note" } }]);
 });
 
-test("Factory は明示的な設定がなければ無効", () => {
-  assert.equal(factoryPaths(root, "abc", notePath(root, "abc", "")), undefined);
-});
-
-test("notes.json の factory は旧設定より優先し、パスの重複と不正値を検査する", () => {
-  const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-unified-"));
+test("旧ノート設定は保存依頼とプロジェクトルートの判定に使わない", async () => {
+  const project = mkdtempSync(resolve(tmpdir(), "pi-notes-legacy-"));
   try {
-    mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ plan: "old.md" }));
-    const path = ".pi/_notes/{sessionId}/note.md";
-    const plan = ".pi/_notes/{sessionId}/factory/plan.md";
-    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ path, factory: { plan } }));
-    assert.equal(factoryPaths(cwd, "abc", notePath(cwd, "abc", ""))?.plan, resolve(cwd, ".pi/_notes/abc/factory/plan.md"));
-    for (const factory of [null, [], { plan: path }]) {
-      writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ path, factory }));
-      assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")));
+    const sub = resolve(project, "packages/app");
+    mkdirSync(resolve(project, ".git"));
+    for (const dir of [project, sub]) {
+      mkdirSync(resolve(dir, ".pi"), { recursive: true });
+      writeFileSync(resolve(dir, ".pi/notes-factory.json"), "{}");
+      writeFileSync(resolve(dir, ".pi/notes-extra.json"), JSON.stringify({ documents: [{ path: "old.md", description: "旧設定" }] }));
     }
-  } finally { rmSync(cwd, { recursive: true, force: true }); }
+    const mock = setup(sub);
+    await mock.run();
+    assert.equal(mock.messages.length, 1);
+    assert.ok(mock.messages[0].content.includes(resolve(project, ".pi/_notes/test-session/note.md")));
+    assert.ok(!mock.messages[0].content.includes("Factory destinations"));
+    assert.ok(!mock.messages[0].content.includes("Additional notes"));
+  } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
 test("Factory の保存先はセッション別で、個別に設定できる", () => {
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-factory-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ review: "../shared/{sessionId}/review.md" }));
-    assert.deepEqual(factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), {
-      plan: resolve(cwd, ".pi/_notes/abc/factory/plan.md"),
-      review: resolve(cwd, "../shared/abc/review.md"),
-      learnings: resolve(cwd, ".pi/_notes/abc/factory/learnings.md"),
-    });
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ plan: ".pi/_notes/{sessionId}/note.md" }));
-    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /overlap/);
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify({ plan: "same.md", review: "same.md" }));
-    assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")), /overlap/);
-    for (const invalid of [null, [], { plan: null }, { plan: "" }, { typo: "x" }]) {
-      writeFileSync(resolve(cwd, ".pi/notes-factory.json"), JSON.stringify(invalid));
-      assert.throws(() => factoryPaths(cwd, "abc", notePath(cwd, "abc", "")));
+    const configPath = resolve(cwd, ".pi/notes.json");
+    const request = { sessionId: "abc", noteKinds: ["session", "plan", "review", "learnings"] } as const;
+    writeFileSync(configPath, JSON.stringify({ factory: { review: "../shared/{sessionId}/review.md" } }));
+    assert.deepEqual(resolveNoteDestinations(cwd, request, ""), [
+      { kind: "session", path: resolve(cwd, ".pi/_notes/abc/note.md") },
+      { kind: "plan", path: resolve(cwd, ".pi/_notes/abc/factory/plan.md") },
+      { kind: "review", path: resolve(cwd, "../shared/abc/review.md") },
+      { kind: "learnings", path: resolve(cwd, ".pi/_notes/abc/factory/learnings.md") },
+    ]);
+    writeFileSync(configPath, JSON.stringify({ factory: { plan: ".pi/_notes/{sessionId}/note.md" } }));
+    assert.throws(() => resolveNoteDestinations(cwd, request, ""), /overlap/);
+    writeFileSync(configPath, JSON.stringify({ factory: { plan: "same.md", review: "same.md" } }));
+    assert.throws(() => resolveNoteDestinations(cwd, request, ""), /overlap/);
+    for (const factory of [null, [], { plan: null }, { plan: "" }, { typo: "x" }]) {
+      writeFileSync(configPath, JSON.stringify({ factory }));
+      assert.throws(() => resolveNoteDestinations(cwd, request, ""), /Invalid note setting factory/);
     }
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -85,7 +93,7 @@ test("Factory 設定時は通常ノートと分類別の記録を同じ実行で
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-factory-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), "{}");
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ factory: {} }));
     const mock = setup(cwd);
     await mock.emit("session_start");
     await mock.emit("agent_settled", { aborted: false });
@@ -110,7 +118,7 @@ test("不正な手動用設定があっても通常ノートの開始時通知�
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-invalid-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), "invalid");
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ factory: null }));
     const mock = setup(cwd);
     await mock.emit("session_start");
     assert.deepEqual(mock.events, [{ name: "guard:trust-dir", data: { path: resolve(cwd, ".pi/_notes/test-session"), by: "note" } }]);
@@ -127,19 +135,19 @@ test("任意の追加ファイルは /note 実行時だけ記録を依頼する"
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-extra-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [
-      { path: "_notes/{sessionId}/decisions.md", description: "判断と理由" },
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes: [
+      { path: "additional-notes/{sessionId}/handoff.md", description: "引き継ぎ" },
       { path: "../shared/{sessionId}/handoff.md", description: "引き継ぎ" },
     ] }));
     const mock = setup(cwd);
     await mock.emit("agent_settled", { aborted: false });
     assert.equal(mock.messages.length, 1);
-    assert.ok(!mock.messages[0].content.includes("decisions.md"));
+    assert.ok(!mock.messages[0].content.includes("handoff.md"));
     await mock.run();
     assert.equal(mock.messages.length, 2);
-    assert.ok(mock.messages[1].content.includes(resolve(cwd, "_notes/test-session/decisions.md")));
+    assert.ok(mock.messages[1].content.includes(resolve(cwd, "additional-notes/test-session/handoff.md")));
     assert.ok(mock.messages[1].content.includes(resolve(cwd, "../shared/test-session/handoff.md")));
-    assert.ok(mock.messages[1].content.includes("判断と理由"));
+    assert.ok(mock.messages[1].content.includes("引き継ぎ"));
     assert.ok(mock.messages[1].content.includes("Append only new information"));
     assert.ok(mock.events.some(event => (event.data as { path: string }).path === resolve(cwd, "../shared/test-session")));
   } finally { rmSync(cwd, { recursive: true, force: true }); }
@@ -149,9 +157,8 @@ test("追加ファイルが通常ノートや Factory と衝突したら保存�
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-extra-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    writeFileSync(resolve(cwd, ".pi/notes-factory.json"), "{}");
     for (const path of [".pi/_notes/{sessionId}/note.md", ".pi/_notes/{sessionId}/factory/plan.md"]) {
-      writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [{ path, description: "記録" }] }));
+      writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ factory: {}, additionalNotes: [{ path, description: "記録" }] }));
       const mock = setup(cwd);
       await mock.run();
       assert.equal(mock.messages.length, 0);
@@ -164,14 +171,15 @@ test("不正な追加ノート設定は手動保存を中止し、通常の自�
   const cwd = mkdtempSync(resolve(tmpdir(), "pi-notes-invalid-extra-"));
   try {
     mkdirSync(resolve(cwd, ".pi"));
-    for (const contents of ["{", "null", JSON.stringify({ documents: [{ path: "x.md" }] })]) {
-      writeFileSync(resolve(cwd, ".pi/notes-extra.json"), contents);
+    for (const additionalNotes of [{}, null, [{ path: "x.md" }]]) {
+      writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes }));
       const mock = setup(cwd);
       await mock.emit("agent_settled", { aborted: false });
       assert.equal(mock.messages.length, 1);
       await mock.run();
       assert.equal(mock.messages.length, 1);
       assert.equal(mock.notifications.length, 1);
+      assert.match(mock.notifications[0], /Invalid note setting additionalNotes/);
     }
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -182,7 +190,7 @@ test("シンボリックリンク経由で同じ保存先を指定したら記�
     mkdirSync(resolve(cwd, ".pi"));
     mkdirSync(resolve(cwd, ".pi/_notes"));
     symlinkSync(resolve(cwd, ".pi/_notes"), resolve(cwd, "alias"));
-    writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes: [
       { path: "alias/{sessionId}/note.md", description: "記録" },
     ] }));
     const mock = setup(cwd);
@@ -198,7 +206,7 @@ test("リンク先が未作成のシンボリックリンク経由の重複を�
     mkdirSync(resolve(cwd, ".pi"));
     mkdirSync(resolve(cwd, ".pi/_notes", "test-session"), { recursive: true });
     symlinkSync("note.md", resolve(cwd, ".pi/_notes/test-session/alias.md"));
-    writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [{ path: ".pi/_notes/{sessionId}/alias.md", description: "記録" }] }));
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes: [{ path: ".pi/_notes/{sessionId}/alias.md", description: "記録" }] }));
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
@@ -213,7 +221,7 @@ test("ハードリンクによる既存ノートの重複を拒否する", async
     mkdirSync(resolve(cwd, ".pi/_notes", "test-session"), { recursive: true });
     writeFileSync(resolve(cwd, ".pi/_notes/test-session/note.md"), "既存ノート");
     linkSync(resolve(cwd, ".pi/_notes/test-session/note.md"), resolve(cwd, ".pi/_notes/test-session/alias.md"));
-    writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [{ path: ".pi/_notes/{sessionId}/alias.md", description: "記録" }] }));
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes: [{ path: ".pi/_notes/{sessionId}/alias.md", description: "記録" }] }));
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
@@ -227,7 +235,7 @@ test("循環するシンボリックリンクは保存依頼を開始せず通�
     mkdirSync(resolve(cwd, ".pi"));
     symlinkSync("b", resolve(cwd, "a"));
     symlinkSync("a", resolve(cwd, "b"));
-    writeFileSync(resolve(cwd, ".pi/notes-extra.json"), JSON.stringify({ documents: [{ path: "a/file.md", description: "記録" }] }));
+    writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ additionalNotes: [{ path: "a/file.md", description: "記録" }] }));
     const mock = setup(cwd);
     await mock.run();
     assert.equal(mock.messages.length, 0);
@@ -236,9 +244,9 @@ test("循環するシンボリックリンクは保存依頼を開始せず通�
 });
 
 test("session ID を固定ノートのパスに解決する", () => {
-  assert.equal(notePath(root, "session-123"), resolve(root, ".pi/_notes/session-123/note.md"));
+  assert.equal(sessionNotePath(root, "session-123"), resolve(root, ".pi/_notes/session-123/note.md"));
   for (const id of ["", ".", "..", "../outside", "/tmp/outside", "a/b", "a\\b", "a b"]) {
-    assert.throws(() => notePath(root, id));
+    assert.throws(() => sessionNotePath(root, id));
   }
 });
 
@@ -358,10 +366,11 @@ test("設定ファイルと環境変数でファイル名を含めて保存先�
   try {
     mkdirSync(resolve(cwd, ".pi"));
     writeFileSync(resolve(cwd, ".pi/notes.json"), JSON.stringify({ path: "../shared/{sessionId}.md" }));
-    assert.equal(notePath(cwd, "abc", ""), resolve(cwd, "../shared/abc.md"));
-    assert.equal(notePath(cwd, "abc", "/tmp/notes/{sessionId}/memo.md"), "/tmp/notes/abc/memo.md");
+    assert.equal(sessionNotePath(cwd, "abc", ""), resolve(cwd, "../shared/abc.md"));
+    assert.equal(sessionNotePath(cwd, "abc", "/tmp/notes/{sessionId}/memo.md"), "/tmp/notes/abc/memo.md");
     writeFileSync(resolve(cwd, ".pi/notes.json"), "invalid");
-    assert.throws(() => notePath(cwd, "abc", ""));
+    assert.throws(() => sessionNotePath(cwd, "abc", ""));
+    assert.equal(sessionNotePath(cwd, "abc", "/tmp/notes/{sessionId}/memo.md"), "/tmp/notes/abc/memo.md");
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -371,7 +380,7 @@ test("サブディレクトリから同じ設定・保存先を使い、guard �
     const sub = resolve(project, "packages/app");
     mkdirSync(resolve(sub, ".pi"), { recursive: true });
     writeFileSync(resolve(project, ".git"), "gitdir: /test/worktree");
-    assert.equal(notePath(sub, "abc", ""), resolve(project, ".pi/_notes/abc/note.md"));
+    assert.equal(sessionNotePath(sub, "abc", ""), resolve(project, ".pi/_notes/abc/note.md"));
     mkdirSync(resolve(project, ".pi"));
     writeFileSync(resolve(project, ".pi/notes.json"), JSON.stringify({ factory: {} }));
     const mock = setup(sub);
@@ -381,7 +390,7 @@ test("サブディレクトリから同じ設定・保存先を使い、guard �
       { path: base, by: "note" }, { path: resolve(base, "factory"), by: "note" },
     ]);
     assert.ok(mock.messages[0].content.includes(resolve(base, "note.md")));
-    writeFileSync(resolve(project, ".pi/notes.json"), JSON.stringify({ path: "_notes/{sessionId}/note.md" }));
-    assert.equal(notePath(sub, "abc", ""), resolve(project, "_notes/abc/note.md"));
+    writeFileSync(resolve(project, ".pi/notes.json"), JSON.stringify({ path: "shared-notes/{sessionId}/note.md" }));
+    assert.equal(sessionNotePath(sub, "abc", ""), resolve(project, "shared-notes/abc/note.md"));
   } finally { rmSync(project, { recursive: true, force: true }); }
 });

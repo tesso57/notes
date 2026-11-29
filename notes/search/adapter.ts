@@ -1,13 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
-
-import { noteProject, notesDirectory } from "./project.ts";
+import { dirname, join } from "node:path";
+import { chunkSize, emptyCache, type Cache, type Chunk } from "./model.ts";
 
 const model = "text-embedding-3-large";
-const chunkSize = 1200;
-type Chunk = { path: string; line: number; text: string; hash: string };
-type Result = { path: string; line: number; text: string; score: number };
 
 function splitNote(path: string, text: string): Chunk[] {
   const chunks: Chunk[] = [];
@@ -45,12 +41,20 @@ function splitNote(path: string, text: string): Chunk[] {
   return chunks;
 }
 
-async function documents(root: string): Promise<Chunk[]> {
+export async function readNoteChunks(root: string): Promise<Chunk[]> {
+  for (const dir of [dirname(root), root]) {
+    const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (info?.isSymbolicLink()) throw new Error(`Search directories cannot be symbolic links: ${dir}`);
+  }
   const chunks: Chunk[] = [];
   async function visit(dir: string): Promise<void> {
-    let entries;
-    try { entries = await readdir(dir, { withFileTypes: true }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" && dir === root) return; throw error; }
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" && dir === root) return [];
+      throw error;
+    });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) await visit(path);
@@ -64,7 +68,7 @@ async function documents(root: string): Promise<Chunk[]> {
   return chunks;
 }
 
-async function embed(input: string[], key: string | undefined, signal?: AbortSignal): Promise<number[][]> {
+export async function embed(input: string[], key: string | undefined, signal?: AbortSignal): Promise<number[][]> {
   if (!key) throw new Error("GUARD_OPENAI_API_KEY is not set.");
   const response = await fetch("https://api.openai.com/v1/embeddings", {
     method: "POST", redirect: "error", signal,
@@ -84,20 +88,11 @@ async function embed(input: string[], key: string | undefined, signal?: AbortSig
   return vectors;
 }
 
-function similarity(a: number[], b: number[]): number {
-  let dot = 0, aa = 0, bb = 0;
-  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2; }
-  return aa && bb ? dot / Math.sqrt(aa * bb) : 0;
-}
-
 function validVector(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 3072 && value.every(n => typeof n === "number" && Number.isFinite(n));
 }
 
-type Cache = { notes: Map<string, number[]>; queries: Map<string, number[]> };
-const emptyCache = (): Cache => ({ notes: new Map(), queries: new Map() });
-
-async function readCache(path: string): Promise<Cache> {
+export async function readCache(path: string): Promise<Cache> {
   try {
     const data = JSON.parse(await readFile(path, "utf8"));
     if (!data || typeof data !== "object" || data.version !== 2 || data.model !== model) return emptyCache();
@@ -112,7 +107,7 @@ async function readCache(path: string): Promise<Cache> {
   }
 }
 
-async function writeCache(path: string, cache: Cache): Promise<void> {
+export async function writeCache(path: string, cache: Cache): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, JSON.stringify({ version: 2, model, notes: [...cache.notes], queries: [...cache.queries] }), { mode: 0o600, flag: "wx" });
@@ -122,57 +117,12 @@ async function writeCache(path: string, cache: Cache): Promise<void> {
   }
 }
 
-export function createNoteSearch() {
-  let previous: { path: string; revision: string; cache: Cache } | undefined;
-  return async (cwd: string, query: string, key: string | undefined, signal?: AbortSignal): Promise<Result[]> => {
-    const q = query.trim();
-    if (!q || Array.from(q).length > chunkSize) throw new Error("Enter a search query between 1 and 1200 characters.");
-    signal?.throwIfAborted();
-    const project = noteProject(cwd);
-    const root = resolve(project, notesDirectory);
-    for (const dir of [join(project, ".pi"), root]) {
-      const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOENT") throw error;
-        return undefined;
-      });
-      if (info?.isSymbolicLink()) throw new Error(`Search directories cannot be symbolic links: ${dir}`);
-    }
-    const chunks = await documents(root);
-    const unique = new Map(chunks.map(chunk => [chunk.hash, chunk.text]));
-    const cachePath = join(root, ".notes-search-cache.json");
-    const info = await stat(cachePath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return undefined;
-    });
-    if (!info && !chunks.length) return [];
-    const revision = info && [info.dev, info.ino, info.size, info.ctimeNs].join("/");
-    const stored = previous && previous.path === cachePath && previous.revision === revision
-      ? previous.cache : info ? await readCache(cachePath) : emptyCache();
-    if (revision) previous = { path: cachePath, revision, cache: stored };
-    const cache = { notes: new Map(stored.notes), queries: new Map(stored.queries) };
-    for (const hash of cache.notes.keys()) if (!unique.has(hash)) cache.notes.delete(hash);
-    const pruned = cache.notes.size !== stored.notes.size;
-    if (!chunks.length) {
-      if (pruned) await writeCache(cachePath, cache);
-      return [];
-    }
-    const missing = [...unique].filter(([hash]) => !cache.notes.has(hash));
-    for (let i = 0; i < missing.length; i += 32) {
-      const batch = missing.slice(i, i + 32);
-      const vectors = await embed(batch.map(([, text]) => text), key, signal);
-      batch.forEach(([hash], j) => cache.notes.set(hash, vectors[j]));
-    }
-    const queryHash = createHash("sha256").update(q).digest("hex");
-    let queryVector = cache.queries.get(queryHash);
-    const lastQuery = Array.from(cache.queries.keys()).at(-1);
-    if (!queryVector) [queryVector] = await embed([q], key, signal);
-    cache.queries.delete(queryHash);
-    cache.queries.set(queryHash, queryVector);
-    while (cache.queries.size > 1000) cache.queries.delete(cache.queries.keys().next().value!);
-    if (!info || pruned || missing.length || lastQuery !== queryHash) {
-      await writeCache(cachePath, cache);
-    }
-    const results = chunks.map(chunk => ({ path: relative(cwd, chunk.path), line: chunk.line, text: chunk.text, score: similarity(queryVector, cache.notes.get(chunk.hash)!) }));
-    return results.sort((a, b) => b.score - a.score).slice(0, 5);
-  };
+export async function cacheRevision(path: string): Promise<string | undefined> {
+  try {
+    const { dev, ino, size, ctimeNs } = await stat(path, { bigint: true });
+    return `${dev}/${ino}/${size}/${ctimeNs}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }

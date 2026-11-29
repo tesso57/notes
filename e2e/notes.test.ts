@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, SessionManager } from "@earendil-works/pi-coding-agent";
-import { createFakeModel } from "./helpers/fake-model.ts";
+import { createFakeModel } from "./fake-model.ts";
 
 async function makeSession(dir: string, fake: ReturnType<typeof createFakeModel>, sessions: SessionManager) {
   const agentDir = join(dir, "agent");
   const loader = new DefaultResourceLoader({
-    cwd: dir, agentDir, additionalExtensionPaths: [resolve("index.ts")],
+    cwd: dir, agentDir, additionalExtensionPaths: [fileURLToPath(new URL("../notes/index.ts", import.meta.url))],
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
   });
   await loader.reload();
@@ -47,7 +48,7 @@ test("/note で既存ノートを読み、Factory と追加ノートを保存で
   const dir = await mkdtemp(join(tmpdir(), "pi-notes-integration-"));
   const sessions = SessionManager.inMemory(dir);
   const note = join(dir, ".pi/_notes", sessions.getSessionId(), "note.md");
-  const extra = join(dir, "_notes", sessions.getSessionId(), "handoff.md");
+  const extra = join(dir, "additional-notes", sessions.getSessionId(), "handoff.md");
   const factory = ["plan", "review", "learnings"].map(name =>
     join(dir, ".pi/_notes", sessions.getSessionId(), "factory", name + ".md"));
   const fake = createFakeModel([
@@ -64,8 +65,10 @@ test("/note で既存ノートを読み、Factory と追加ノートを保存で
     await mkdir(join(dir, ".pi"));
     await mkdir(join(dir, ".pi/_notes", sessions.getSessionId()), { recursive: true });
     await writeFile(note, "既存ノート");
-    await writeFile(join(dir, ".pi", "notes.json"), JSON.stringify({ factory: {} }));
-    await writeFile(join(dir, ".pi", "notes-extra.json"), JSON.stringify({ documents: [{ path: "_notes/{sessionId}/handoff.md", description: "引き継ぎ" }] }));
+    await writeFile(join(dir, ".pi", "notes.json"), JSON.stringify({
+      factory: {},
+      additionalNotes: [{ path: "additional-notes/{sessionId}/handoff.md", description: "引き継ぎ" }],
+    }));
     const session = await makeSession(dir, fake, sessions);
     try {
       await session.prompt("/note");

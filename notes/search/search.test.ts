@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createNoteSearch } from "../search.ts";
+import { createNoteSearch } from "./service.ts";
 
 const vector = (value: number) => Array.from({ length: 3072 }, (_, i) => i === value ? 1 : 0);
 
